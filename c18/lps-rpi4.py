@@ -281,6 +281,12 @@ def journey_action_for_keyval(keyval):
     """Return ACT_JOURNEYn for a top-row digit key, or None."""
     return JOURNEY_ACTIONS_BY_KEYVAL.get(keyval)
 
+JOURNEY_ACTION_NAMES = frozenset(JOURNEY_ACTIONS_BY_KEYVAL.values())
+
+def is_journey_action(action_name) -> bool:
+    """True if action_name is one of ACT_JOURNEY0 .. ACT_JOURNEY9."""
+    return action_name in JOURNEY_ACTION_NAMES
+
 # -------------------------- Player Window --------------------------
 
 class FullscreenPlayer(Gtk.Window):
@@ -548,6 +554,10 @@ class FullscreenPlayer(Gtk.Window):
         self._current_action_name = None
         self._manual_action_last_trigger: Dict[str, datetime] = {}
         self._step_timer_source = None
+        self._step_chain_seq = 0
+        self._current_step_chain_id = None
+        self._cancelled_step_chain_ids = set()
+        self._drop_pipeline_advance = False
 
     # -------------------------- UI helpers --------------------------
 
@@ -1001,6 +1011,9 @@ class FullscreenPlayer(Gtk.Window):
     # -------------------------- GStreamer bus --------------------------
 
     def on_eos(self, *_):
+        if self._drop_pipeline_advance:
+            print("[DEBUG] Ignoring EOS after cancelled action")
+            return
         if self.voyage_mode_enabled:
             self._play_next_voyage_song()
             return
@@ -1011,6 +1024,9 @@ class FullscreenPlayer(Gtk.Window):
     def on_error(self, bus, msg):
         err, debug = msg.parse_error()
         print(f"[ERROR][GStreamer] Error: {err}; debug: {debug}")
+        if self._drop_pipeline_advance:
+            print("[DEBUG] Ignoring pipeline error after cancelled action")
+            return
         if self.voyage_mode_enabled:
             self._play_next_voyage_song()
             return
@@ -1025,6 +1041,7 @@ class FullscreenPlayer(Gtk.Window):
         except Exception:
             return
         if new_state == Gst.State.PLAYING:
+            self._drop_pipeline_advance = False
             self.hide_config_if_visible()
             if self.voyage_mode_enabled:
                 # Voyage uses the same black canvas as the normal slideshow.
@@ -1184,6 +1201,40 @@ class FullscreenPlayer(Gtk.Window):
         except Exception as ex:
             print(f"[WARN][Voyage] Failed to play {path}: {ex}")
 
+    def _is_journey_running(self) -> bool:
+        return bool(self._action_running and is_journey_action(self._current_action_name))
+
+    def _invalidate_current_step_chain(self):
+        """Prevent already-scheduled Wait/idle callbacks from continuing this chain."""
+        if self._current_step_chain_id is not None:
+            self._cancelled_step_chain_ids.add(self._current_step_chain_id)
+            self._current_step_chain_id = None
+
+    def _cancel_running_journey(self):
+        """Stop a running journey's step chain, clip, queue and slideshow. No clock flash."""
+        name = self._current_action_name
+        print(f"[Action] Cancelling {name}")
+        self._invalidate_current_step_chain()
+        self._cancel_step_timer()
+        self._stop_slideshow()
+        self.play_queue.clear()
+        self._drop_pipeline_advance = True
+        try:
+            self.pipe.set_state(Gst.State.NULL)
+        except Exception:
+            pass
+        try:
+            bus = self.pipe.get_bus()
+            if bus is not None:
+                # Drop pending EOS/error from the clip we just stopped.
+                bus.set_flushing(True)
+                bus.set_flushing(False)
+        except Exception:
+            pass
+        self._playing = False
+        self._action_running = False
+        self._current_action_name = None
+
     def _play_journey_action(self, action_name: str):
         """Trigger a journey action, ignoring rapid repeat events (1s)."""
         now = datetime.now()
@@ -1191,8 +1242,12 @@ class FullscreenPlayer(Gtk.Window):
         if last_trigger and (now - last_trigger) < timedelta(seconds=1):
             print(f"[DEBUG] Ignoring repeat trigger for {action_name}")
             return
+        if self._is_journey_running():
+            self._cancel_running_journey()
         self._manual_action_last_trigger[action_name] = now
         self.run_action(action_name)
+        if not self._playing:
+            self._drop_pipeline_advance = False
 
     def _play_manual_action_once(self, action_name: str):
         """Trigger a manual action while ignoring rapid repeat events."""
@@ -1206,8 +1261,13 @@ class FullscreenPlayer(Gtk.Window):
             print(f"[DEBUG] {action_name} already running; ignoring manual trigger")
             return
 
+        if self._is_journey_running():
+            self._cancel_running_journey()
+
         self._manual_action_last_trigger[action_name] = now
         self.run_action(action_name)
+        if not self._playing:
+            self._drop_pipeline_advance = False
 
     def toggle_proverbs_mode(self):
         if self.voyage_mode_enabled:
@@ -1635,26 +1695,39 @@ class FullscreenPlayer(Gtk.Window):
             print(f"[Action] Already running {self._current_action_name}; queuing additional steps alongside.")
         self._action_running = True
         self._current_action_name = action_name
+        self._step_chain_seq += 1
+        chain_id = self._step_chain_seq
+        self._current_step_chain_id = chain_id
         print(f"[Action] Starting {action_name}")
-        self._run_steps_chain(list(steps), 0)
+        self._run_steps_chain(list(steps), 0, chain_id)
 
-    def _run_steps_chain(self, steps: List[Dict[str, str]], idx: int):
+    def _step_chain_is_cancelled(self, chain_id: int) -> bool:
+        return chain_id in self._cancelled_step_chain_ids
+
+    def _run_steps_chain(self, steps: List[Dict[str, str]], idx: int, chain_id: int):
+        if self._step_chain_is_cancelled(chain_id):
+            print(f"[Action] Dropping cancelled step chain {chain_id}")
+            return
         if self.voyage_mode_enabled:
-            self._action_running = False
-            self._current_action_name = None
+            if chain_id == self._current_step_chain_id:
+                self._action_running = False
+                self._current_action_name = None
+                self._current_step_chain_id = None
             return
         # If finished
         if idx >= len(steps):
-            print(f"[Action] Finished {self._current_action_name}")
-            self._action_running = False
-            self._current_action_name = None
+            if chain_id == self._current_step_chain_id:
+                print(f"[Action] Finished {self._current_action_name}")
+                self._action_running = False
+                self._current_action_name = None
+                self._current_step_chain_id = None
             # Do not force stop_to_clock here; playback queue may still run.
             return
 
         step = steps[idx]
         if not isinstance(step, dict) or len(step) != 1:
             print(f"[Action] Malformed step ignored: {step!r}")
-            GLib.idle_add(self._run_steps_chain, steps, idx + 1)
+            GLib.idle_add(self._run_steps_chain, steps, idx + 1, chain_id)
             return
 
         (op, val), = step.items()
@@ -1668,18 +1741,18 @@ class FullscreenPlayer(Gtk.Window):
                 )
             else:
                 self.start_slideshow(val[0], str(val[1]))
-            GLib.idle_add(self._run_steps_chain, steps, idx + 1)
+            GLib.idle_add(self._run_steps_chain, steps, idx + 1, chain_id)
             return
 
         if op_u == "PLAY":
             self.enqueue_file(str(val))
-            GLib.idle_add(self._run_steps_chain, steps, idx + 1)
+            GLib.idle_add(self._run_steps_chain, steps, idx + 1, chain_id)
             return
 
         if op_u == "PLAY-RANDOM":
             path = expand_play_random(str(val))
             self.enqueue_file(path)
-            GLib.idle_add(self._run_steps_chain, steps, idx + 1)
+            GLib.idle_add(self._run_steps_chain, steps, idx + 1, chain_id)
             return
 
         if op_u == "WAIT":
@@ -1689,22 +1762,25 @@ class FullscreenPlayer(Gtk.Window):
             print(f"[Action] Waiting {minutes} minute(s)")
             self._cancel_step_timer()
             self._step_timer_source = GLib.timeout_add_seconds(
-                seconds, self._after_wait_continue, steps, idx + 1
+                seconds, self._after_wait_continue, steps, idx + 1, chain_id
             )
             return
 
         if op_u == "TOAST-MESSAGE":
             self.show_toast(str(val))
-            GLib.idle_add(self._run_steps_chain, steps, idx + 1)
+            GLib.idle_add(self._run_steps_chain, steps, idx + 1, chain_id)
             return
 
         # Unknown op -> skip
         print(f"[Action] Unknown op '{op}'; skipping.")
-        GLib.idle_add(self._run_steps_chain, steps, idx + 1)
+        GLib.idle_add(self._run_steps_chain, steps, idx + 1, chain_id)
 
-    def _after_wait_continue(self, steps, next_idx):
+    def _after_wait_continue(self, steps, next_idx, chain_id):
         self._step_timer_source = None
-        self._run_steps_chain(steps, next_idx)
+        if self._step_chain_is_cancelled(chain_id):
+            print(f"[Action] Dropping cancelled wait continuation {chain_id}")
+            return False
+        self._run_steps_chain(steps, next_idx, chain_id)
         return False
 
     def _cancel_step_timer(self):
