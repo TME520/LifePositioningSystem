@@ -53,5 +53,35 @@
     ],
     "ACT_A_KEY_ACTION": [
         {"Play-Random": "/home/tme520/Videos/LPS/c18/c18 - friends [1..8].mp4"}
+    ],
+    "ACT_JOURNEY0": [
+        {"Play": "/home/tme520/Videos/LPS/c18/c18 - journey 0.mp4"}
+    ],
+    "ACT_JOURNEY1": [
+        {"Play": "/home/tme520/Videos/LPS/c18/c18 - journey 1.mp4"}
+    ],
+    "ACT_JOURNEY2": [
+        {"Play": "/home/tme520/Videos/LPS/c18/c18 - journey 2.mp4"}
+    ],
+    "ACT_JOURNEY3": [
+        {"Play": "/home/tme520/Videos/LPS/c18/c18 - journey 3.mp4"}
+    ],
+    "ACT_JOURNEY4": [
+        {"Play": "/home/tme520/Videos/LPS/c18/c18 - journey 4.mp4"}
+    ],
+    "ACT_JOURNEY5": [
+        {"Play": "/home/tme520/Videos/LPS/c18/c18 - journey 5.mp4"}
+    ],
+    "ACT_JOURNEY6": [
+        {"Play": "/home/tme520/Videos/LPS/c18/c18 - journey 6.mp4"}
+    ],
+    "ACT_JOURNEY7": [
+        {"Play": "/home/tme520/Videos/LPS/c18/c18 - journey 7.mp4"}
+    ],
+    "ACT_JOURNEY8": [
+        {"Play": "/home/tme520/Videos/LPS/c18/c18 - journey 8.mp4"}
+    ],
+    "ACT_JOURNEY9": [
+        {"Play": "/home/tme520/Videos/LPS/c18/c18 - journey 9.mp4"}
     ]
 }
