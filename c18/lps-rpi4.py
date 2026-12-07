@@ -305,8 +305,11 @@ class FullscreenPlayer(Gtk.Window):
         self.set_skip_taskbar_hint(True)
         self.set_skip_pager_hint(True)
         self.set_keep_above(True)
-        self.set_accept_focus(False)
-        self.set_type_hint(Gdk.WindowTypeHint.SPLASHSCREEN)
+        # self.set_accept_focus(False)
+        # self.set_type_hint(Gdk.WindowTypeHint.SPLASHSCREEN)
+        self.set_accept_focus(True)
+        self.set_focus_on_map(True)
+        self.set_type_hint(Gdk.WindowTypeHint.NORMAL)
 
         # Fullscreen on primary monitor
         disp = Gdk.Display.get_default()
