@@ -263,6 +263,24 @@ def path_for_random_proverbs() -> str:
     proverb_number = random.randint(PROVERBS_MIN_NUMBER, PROVERBS_MAX_NUMBER)
     return os.path.join(VIDEO_BASE_DIR, f"c18 - proverbs {proverb_number}.mp4")
 
+# Top-row digit keys only (never the numeric keypad).
+JOURNEY_ACTIONS_BY_KEYVAL = {
+    Gdk.KEY_1: "ACT_JOURNEY1",
+    Gdk.KEY_2: "ACT_JOURNEY2",
+    Gdk.KEY_3: "ACT_JOURNEY3",
+    Gdk.KEY_4: "ACT_JOURNEY4",
+    Gdk.KEY_5: "ACT_JOURNEY5",
+    Gdk.KEY_6: "ACT_JOURNEY6",
+    Gdk.KEY_7: "ACT_JOURNEY7",
+    Gdk.KEY_8: "ACT_JOURNEY8",
+    Gdk.KEY_9: "ACT_JOURNEY9",
+    Gdk.KEY_0: "ACT_JOURNEY0",
+}
+
+def journey_action_for_keyval(keyval):
+    """Return ACT_JOURNEYn for a top-row digit key, or None."""
+    return JOURNEY_ACTIONS_BY_KEYVAL.get(keyval)
+
 # -------------------------- Player Window --------------------------
 
 class FullscreenPlayer(Gtk.Window):
@@ -1053,6 +1071,17 @@ class FullscreenPlayer(Gtk.Window):
         elif event.keyval in (Gdk.KEY_v, Gdk.KEY_V):
             print("[DEBUG] V key pressed")
             self.toggle_voyage_mode()
+        else:
+            journey_action = journey_action_for_keyval(event.keyval)
+            if journey_action:
+                if self.voyage_mode_enabled or self.proverbs_mode_enabled:
+                    print(
+                        f"[DEBUG] Ignoring {journey_action} because "
+                        "Voyage or Proverbs mode is enabled"
+                    )
+                else:
+                    print(f"[DEBUG] Journey key pressed ({journey_action})")
+                    self._play_journey_action(journey_action)
         self.highlight_next_upcoming()
         GLib.timeout_add_seconds(60, self._periodic_highlight)
 
@@ -1154,6 +1183,16 @@ class FullscreenPlayer(Gtk.Window):
             self._playing = True
         except Exception as ex:
             print(f"[WARN][Voyage] Failed to play {path}: {ex}")
+
+    def _play_journey_action(self, action_name: str):
+        """Trigger a journey action, ignoring rapid repeat events (1s)."""
+        now = datetime.now()
+        last_trigger = self._manual_action_last_trigger.get(action_name)
+        if last_trigger and (now - last_trigger) < timedelta(seconds=1):
+            print(f"[DEBUG] Ignoring repeat trigger for {action_name}")
+            return
+        self._manual_action_last_trigger[action_name] = now
+        self.run_action(action_name)
 
     def _play_manual_action_once(self, action_name: str):
         """Trigger a manual action while ignoring rapid repeat events."""
