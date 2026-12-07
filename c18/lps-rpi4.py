@@ -1667,6 +1667,10 @@ class FullscreenPlayer(Gtk.Window):
             if now_no_ms == fire_dt:
                 print(f"[DEBUG] {now_no_ms} == {fire_dt}")
                 self._today_fired[idx] = True
+                if self._is_journey_running():
+                    label = e.action or e.text or f"schedule entry {idx}"
+                    print(f"[Action] Ignoring {label} because a journey is running")
+                    continue
                 if e.text:
                     print(f"[INFO] Showing toast message {e.text}")
                     self.show_toast(e.text)
